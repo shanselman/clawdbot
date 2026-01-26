@@ -40,6 +40,14 @@ export function isCliProvider(provider: string, cfg?: ClawdbotConfig): boolean {
   return Object.keys(backends).some((key) => normalizeProviderId(key) === normalized);
 }
 
+/**
+ * Check if provider uses the Copilot SDK backend
+ */
+export function isCopilotSdkProvider(provider: string): boolean {
+  const normalized = normalizeProviderId(provider);
+  return normalized === "copilot-sdk" || normalized === "copilot";
+}
+
 function normalizeAnthropicModelId(model: string): string {
   const trimmed = model.trim();
   if (!trimmed) return trimmed;

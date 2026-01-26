@@ -1,17 +1,40 @@
 ---
-summary: "Windows (WSL2) support + companion app status"
+summary: "Windows support via WSL2 and native PowerShell 7+"
 read_when:
   - Installing Clawdbot on Windows
   - Looking for Windows companion app status
+  - Using PowerShell with Clawdbot
 ---
-# Windows (WSL2)
+# Windows
 
-Clawdbot on Windows is recommended **via WSL2** (Ubuntu recommended). The
-CLI + Gateway run inside Linux, which keeps the runtime consistent and makes
-tooling far more compatible (Node/Bun/pnpm, Linux binaries, skills). Native
-Windows installs are untested and more problematic.
+Clawdbot on Windows supports two approaches:
 
-Native Windows companion apps are planned.
+1. **WSL2 (Recommended)** - Full Linux environment with maximum compatibility
+2. **Native Windows with PowerShell 7+** - Native install with Task Scheduler daemon
+
+Both approaches work well; WSL2 provides the most consistent experience with Linux tools and scripts.
+
+## Native Windows with PowerShell 7+
+
+**New!** Full native Windows support with PowerShell 7+ and Windows Task Scheduler.
+
+See: [Windows PowerShell 7+ Guide](/platforms/windows-powershell)
+
+Quick install:
+```powershell
+iwr -useb https://clawd.bot/install.ps1 | iex
+```
+
+Features:
+- PowerShell 7+ installation scripts
+- Windows Task Scheduler daemon
+- GitHub Copilot CLI integration
+- PowerShell helper module
+- Native Windows paths and environment
+
+## WSL2 (Linux Compatibility Layer)
+
+Clawdbot in WSL2 provides the full Linux experience with consistent tooling.
 
 ## Install (WSL2)
 - [Getting Started](/start/getting-started) (use inside WSL)
