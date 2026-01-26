@@ -3,8 +3,9 @@ import fs from "node:fs";
 import { resolveAgentModelFallbacksOverride } from "../../agents/agent-scope.js";
 import { runCliAgent } from "../../agents/cli-runner.js";
 import { getCliSessionId } from "../../agents/cli-session.js";
+import { runCopilotSdkAgent } from "../../agents/copilot-sdk-runner.js";
 import { runWithModelFallback } from "../../agents/model-fallback.js";
-import { isCliProvider } from "../../agents/model-selection.js";
+import { isCliProvider, isCopilotSdkProvider } from "../../agents/model-selection.js";
 import { runEmbeddedPiAgent } from "../../agents/pi-embedded.js";
 import {
   isCompactionFailureError,
@@ -149,6 +150,79 @@ export async function runAgentTurnWithFallback(params: {
             model,
             thinkLevel: params.followupRun.run.thinkLevel,
           });
+
+          // Copilot SDK backend - uses GitHub Copilot CLI for platform-native tool execution
+          if (isCopilotSdkProvider(provider)) {
+            const startedAt = Date.now();
+            emitAgentEvent({
+              runId,
+              stream: "lifecycle",
+              data: {
+                phase: "start",
+                startedAt,
+              },
+            });
+            return runCopilotSdkAgent({
+              sessionId: params.followupRun.run.sessionId,
+              sessionKey: params.sessionKey,
+              prompt: params.commandBody,
+              model,
+              config: params.followupRun.run.config,
+              workspaceDir: params.followupRun.run.workspaceDir,
+              extraSystemPrompt: params.followupRun.run.extraSystemPrompt,
+              timeoutMs: params.followupRun.run.timeoutMs,
+              // Tool events emitted for TUI/WebSocket clients
+              streamParams: {
+                onToolStart: (name, args) => {
+                  emitAgentEvent({
+                    runId,
+                    stream: "tool",
+                    data: { name, phase: "start", args },
+                  });
+                },
+                onToolEnd: (name, result) => {
+                  emitAgentEvent({
+                    runId,
+                    stream: "tool",
+                    data: { name, phase: "end", result },
+                  });
+                },
+              },
+            })
+              .then((result) => {
+                const text = result.payloads?.[0]?.text?.trim();
+                if (text) {
+                  emitAgentEvent({
+                    runId,
+                    stream: "assistant",
+                    data: { text },
+                  });
+                }
+                emitAgentEvent({
+                  runId,
+                  stream: "lifecycle",
+                  data: {
+                    phase: "end",
+                    startedAt,
+                    endedAt: Date.now(),
+                  },
+                });
+                return result;
+              })
+              .catch((err) => {
+                emitAgentEvent({
+                  runId,
+                  stream: "lifecycle",
+                  data: {
+                    phase: "error",
+                    startedAt,
+                    endedAt: Date.now(),
+                    error: err instanceof Error ? err.message : String(err),
+                  },
+                });
+                throw err;
+              });
+          }
 
           if (isCliProvider(provider, params.followupRun.run.config)) {
             const startedAt = Date.now();
