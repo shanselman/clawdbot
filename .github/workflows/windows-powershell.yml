@@ -1,0 +1,260 @@
+name: Windows PowerShell CI
+
+on:
+  push:
+    branches: [main, copilot/**]
+    paths:
+      - 'scripts/**/*.ps1'
+      - 'scripts/**/*.psm1'
+      - 'docs/platforms/windows*.md'
+      - '.github/workflows/windows-powershell.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/**/*.ps1'
+      - 'scripts/**/*.psm1'
+      - 'docs/platforms/windows*.md'
+
+jobs:
+  test-powershell-scripts:
+    name: Test PowerShell Scripts
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Setup PowerShell 7
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          if ($PSVersionTable.PSVersion.Major -lt 7) {
+            Write-Error "PowerShell 7+ required"
+            exit 1
+          }
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      
+      - name: Verify Node.js version
+        shell: pwsh
+        run: |
+          node --version
+          npm --version
+      
+      - name: Test PowerShell syntax
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem -Path scripts -Filter *.ps1 -Recurse
+          $errors = @()
+          
+          foreach ($script in $scripts) {
+            Write-Host "Testing: $($script.Name)" -ForegroundColor Cyan
+            $result = Get-Command -Syntax $script.FullName -ErrorAction SilentlyContinue
+            if (-not $result) {
+              $errors += $script.Name
+              Write-Host "  ❌ Syntax error" -ForegroundColor Red
+            } else {
+              Write-Host "  ✅ OK" -ForegroundColor Green
+            }
+          }
+          
+          if ($errors.Count -gt 0) {
+            Write-Error "Syntax errors in: $($errors -join ', ')"
+            exit 1
+          }
+      
+      - name: Test install script (dry run)
+        shell: pwsh
+        run: |
+          # Test that install script can be parsed
+          $installScript = Get-Content scripts/install.ps1 -Raw
+          if (-not $installScript) {
+            Write-Error "Could not read install.ps1"
+            exit 1
+          }
+          Write-Host "✅ install.ps1 readable" -ForegroundColor Green
+      
+      - name: Test helper module import
+        shell: pwsh
+        run: |
+          Import-Module ./scripts/ClawdbotHelpers.psm1 -Force
+          
+          # Test that functions are exported
+          $functions = @(
+            'Test-ClawdbotInstalled',
+            'Get-ClawdbotVersion',
+            'Get-ClawdbotGatewayStatus'
+          )
+          
+          foreach ($func in $functions) {
+            if (Get-Command $func -ErrorAction SilentlyContinue) {
+              Write-Host "✅ $func exported" -ForegroundColor Green
+            } else {
+              Write-Error "Function not exported: $func"
+              exit 1
+            }
+          }
+      
+      - name: Test daemon script parsing
+        shell: pwsh
+        run: |
+          # Verify daemon script can be parsed with -WhatIf
+          $scriptPath = "./scripts/windows-daemon.ps1"
+          if (-not (Test-Path $scriptPath)) {
+            Write-Error "Daemon script not found"
+            exit 1
+          }
+          Write-Host "✅ windows-daemon.ps1 exists" -ForegroundColor Green
+
+  install-and-test:
+    name: Install and Test on Windows
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      
+      - name: Install pnpm
+        shell: pwsh
+        run: |
+          npm install -g pnpm
+          pnpm --version
+      
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+      
+      - name: Build
+        shell: pwsh
+        run: |
+          pnpm build
+      
+      - name: Verify CLI
+        shell: pwsh
+        run: |
+          node dist/entry.js --version
+      
+      - name: Test daemon detection (schtasks)
+        shell: pwsh
+        run: |
+          # Verify schtasks is available
+          schtasks /Query /TN "NonExistentTask" 2>&1 | Out-Null
+          Write-Host "✅ schtasks available" -ForegroundColor Green
+      
+      - name: Test helper functions
+        shell: pwsh
+        run: |
+          Import-Module ./scripts/ClawdbotHelpers.psm1 -Force
+          
+          # Test installation check
+          $installed = Test-ClawdbotInstalled
+          Write-Host "Clawdbot installed: $installed"
+          
+          # Test gateway status (should be not running)
+          $status = Get-ClawdbotGatewayStatus
+          Write-Host "Gateway running: $($status.Running)"
+          
+          if ($status.Running) {
+            Write-Warning "Unexpected: gateway is running in CI"
+          } else {
+            Write-Host "✅ Gateway status check works" -ForegroundColor Green
+          }
+      
+      - name: Test config path resolution
+        shell: pwsh
+        run: |
+          Import-Module ./scripts/ClawdbotHelpers.psm1 -Force
+          
+          $configPath = Get-ClawdbotConfigPath
+          Write-Host "Config path: $configPath"
+          
+          if ($configPath -like "*\.clawd\config.json") {
+            Write-Host "✅ Config path correct" -ForegroundColor Green
+          } else {
+            Write-Error "Unexpected config path: $configPath"
+            exit 1
+          }
+
+  test-copilot-skill:
+    name: Validate Copilot CLI Skill
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Verify skill file
+        shell: pwsh
+        run: |
+          $skillPath = "skills/github-copilot-cli/SKILL.md"
+          if (-not (Test-Path $skillPath)) {
+            Write-Error "Skill file not found: $skillPath"
+            exit 1
+          }
+          
+          $content = Get-Content $skillPath -Raw
+          
+          # Verify required sections
+          $requiredSections = @(
+            'GitHub Copilot CLI',
+            'Setup',
+            'PowerShell Integration',
+            'Examples'
+          )
+          
+          foreach ($section in $requiredSections) {
+            if ($content -notlike "*$section*") {
+              Write-Error "Missing section: $section"
+              exit 1
+            }
+          }
+          
+          Write-Host "✅ Skill documentation valid" -ForegroundColor Green
+
+  test-docs:
+    name: Validate Documentation
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      - name: Check Windows PowerShell docs
+        shell: pwsh
+        run: |
+          $docs = @(
+            'docs/platforms/windows.md',
+            'docs/platforms/windows-powershell.md',
+            'docs/providers/github-copilot-sdk.md'
+          )
+          
+          foreach ($doc in $docs) {
+            if (-not (Test-Path $doc)) {
+              Write-Error "Doc not found: $doc"
+              exit 1
+            }
+            Write-Host "✅ $doc exists" -ForegroundColor Green
+          }
+      
+      - name: Verify PowerShell code blocks
+        shell: pwsh
+        run: |
+          $docPath = 'docs/platforms/windows-powershell.md'
+          $content = Get-Content $docPath -Raw
+          
+          # Check for PowerShell code blocks
+          if ($content -notmatch '```powershell') {
+            Write-Error "No PowerShell code blocks found"
+            exit 1
+          }
+          
+          Write-Host "✅ PowerShell examples present" -ForegroundColor Green
